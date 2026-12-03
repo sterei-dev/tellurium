@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tellurium – Sonne, Erde, Mond und Schatten</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1020;--panel:rgba(250,246,236,.93);--ink:#1d2236;--mute:#5b6075;--brass:#a8761a;--line:rgba(0,0,0,.18);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--panel:rgba(14,20,40,.9);--ink:#f1ead8;--mute:#a9adc0;--brass:#e0b45a;--line:rgba(255,255,255,.18);color-scheme:dark}}
+:root[data-theme="dark"]{--panel:rgba(14,20,40,.9);--ink:#f1ead8;--mute:#a9adc0;--brass:#e0b45a;--line:rgba(255,255,255,.18);color-scheme:dark}
+html,body{height:100%;margin:0;background:var(--bg);font-family:Fraunces,Georgia,serif;color:var(--ink);overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.box{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:14px;line-height:1.4}
+#leg{top:calc(env(safe-area-inset-top,0px) + 10px);left:10px}
+#leg h1{font-size:18px;margin:0 0 6px;font-weight:600}
+#leg i{display:inline-block;width:22px;height:4px;margin-right:8px;vertical-align:middle;border-radius:2px}
+#ui{left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);max-width:820px;margin:0 auto}
+#info{margin-bottom:8px;min-height:2.8em}
+.row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin-top:6px}
+label{flex:1 1 240px;display:block}
+label b{color:var(--brass);font-weight:600;margin-left:6px}
+input[type=range]{width:100%;accent-color:var(--brass)}
+button{font:inherit;font-size:13px;color:var(--ink);background:transparent;border:1px solid var(--brass);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover,button:focus-visible{background:var(--brass);color:var(--bg);outline:none}
+#hint{color:var(--mute);font-size:12px}
+[hidden]{display:none!important}
+</style></head><body>
+<div class="box" id="leg"><h1>Tellurium</h1>
+<div><i style="background:#ff5a4d"></i>Äquator</div>
+<div><i style="background:#ffb23f"></i>Wendekreise (23,44°)</div>
+<div><i style="background:#5ad1ff"></i>Polarkreise (66,56°)</div>
+<div><i style="background:#ffe14a"></i>Zenit der Sonne</div>
+<div><i style="background:#aab0bd"></i>Mondbahn (5,1° geneigt)</div></div>
+<div class="box" id="ui">
+<div id="info"></div>
+<div class="row">
+<label style="flex:0 0 84px">Jahr<input id="yr" type="number" min="1900" max="2100" value="2026" style="width:100%;box-sizing:border-box;font:inherit;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;padding:3px 6px"></label><label>Datum<b id="dl"></b><input id="d" type="range" min="1" max="365" value="172"></label>
+<label><span id="hn">Uhrzeit (UTC)</span><b id="hl"></b><input id="h" type="range" min="0" max="24" step=".05" value="12"></label></div>
+<div class="row"><button class="q" data-n="79">20. März</button><button class="q" data-n="172">21. Juni</button><button class="q" data-n="266">23. Sept.</button><button class="q" data-n="355">21. Dez.</button>
+<button id="ecl">Finsternis: aus</button><button id="play">▶ Jahr abspielen</button><button id="spin">▶ Erdrotation</button><button id="focus">Auf Erde zoomen</button><button id="zen">Zenit zentrieren</button><button id="view" hidden>👁 Blick der Figur</button><button id="back" hidden>← Zurück zum Tellurium</button></div>
+<div id="hint" style="margin-top:6px"></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE,D=Math.PI/180,EPS=23.44*D,R=9,$=id=>document.getElementById(id);
+let N=172,hour=12,mode='globe',place=null,playing=false,spinPlaying=false,focus=false,anim=null,zl=false,ecl=0,YR=2026;
+const renderer=new T.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=true;
+const cv=renderer.domElement;document.body.prepend(cv);
+const cam=new T.PerspectiveCamera(45,1,.1,500);
+const decl=n=>Math.asin(Math.sin(EPS)*Math.cos(2*Math.PI*(n-172)/365));
+const orbitPos=n=>{const th=2*Math.PI*(n-172)/365+Math.PI;return new T.Vector3(R*Math.cos(th),0,-R*Math.sin(th))};
+const texC={};
+function label(txt,s,col){const k=txt+col;let t=texC[k];if(!t){const c=document.createElement('canvas');c.width=320;c.height=64;const g=c.getContext('2d');g.font='600 34px Georgia,serif';g.textAlign='center';g.textBaseline='middle';g.fillStyle=col;g.shadowColor='#000';g.shadowBlur=6;g.fillText(txt,160,32);t=texC[k]=new T.CanvasTexture(c)}
+const sp=new T.Sprite(new T.SpriteMaterial({map:t,depthTest:false,transparent:true}));sp.scale.set(5*s,s,1);return sp}
+
+/* ---------- Erdtextur (vereinfachte Kontinente) ---------- */
+const LAND=[['#6e9b55',[-168,66,-140,70,-110,73,-85,70,-80,62,-62,58,-56,52,-66,45,-75,38,-80,32,-80,26,-83,29,-90,30,-97,27,-97,21,-91,18,-87,21,-88,15,-83,10,-79,9,-86,12,-92,15,-105,20,-110,24,-113,31,-118,34,-124,41,-124,48,-135,58,-150,60,-165,60]],
+['#e8eef0',[-55,60,-45,60,-20,70,-20,82,-60,82,-70,76]],
+['#6e9b55',[-78,8,-72,12,-62,10,-50,0,-35,-5,-39,-15,-48,-26,-58,-35,-65,-42,-68,-54,-74,-50,-73,-37,-71,-18,-81,-6,-80,-1]],
+['#6e9b55',[-10,37,-9,43,-2,47,5,52,8,57,12,55,20,55,24,60,30,70,60,70,100,78,140,72,170,70,180,66,160,60,155,52,140,48,130,42,122,40,122,30,110,20,106,10,100,14,100,4,104,1,98,8,92,22,80,15,77,8,72,20,67,25,57,26,50,29,48,30,52,24,57,22,52,16,43,13,35,28,34,31,36,36,28,37,26,40,23,37,20,40,14,40,16,38,12,44,3,43,-5,36]],
+['#6e9b55',[-17,21,-6,36,10,37,20,32,32,31,34,27,43,12,51,12,40,-3,40,-15,33,-26,20,-35,15,-28,12,-17,13,-6,9,3,-8,4,-17,14]],
+['#6e9b55',[114,-22,122,-18,131,-12,137,-12,142,-11,146,-19,153,-26,150,-37,140,-38,131,-31,115,-34]],
+['#6e9b55',[-5,50,2,52,-2,58,-6,56]],['#6e9b55',[44,-25,50,-15,47,-13,44,-20]],['#6e9b55',[130,32,140,36,142,43,140,40,132,34]],
+['#e8eef0',[-180,-70,180,-70,180,-90,-180,-90]]];
+const SEA='#1d5a8c',IC='#e8eef0',LD='#6e9b55';
+LAND.push([LD,[5,58,5,62,14,68,20,70,28,71,30,69,25,65,22,65,18,60,12,56,8,57]],[LD,[-24,64,-14,64,-14,66,-22,66.5]],[LD,[-10,52,-6,52,-6,55,-9,55]],[LD,[-85,22,-80,23,-74,20,-77,20]],[LD,[-74,18,-69,18.5,-68.5,19,-72,19.8]],
+[LD,[95,5,98,4,106,-4,104,-6,100,-1]],[LD,[109,1,117,7,119,1,116,-4,110,-3]],[LD,[105,-6,114,-7,114,-8.5,106,-7.5]],[LD,[119,-5,121,1,125,1,121,-3]],[LD,[131,-1,141,-3,150,-10,143,-9,138,-8]],[LD,[120,18,122,18,126,8,122,7,120,14]],
+[LD,[173,-35,178,-38,175,-41,174,-39]],[LD,[172,-41,174,-41,171,-46,167,-46]],[LD,[80,10,82,7,80,6]],[LD,[145,-41,148,-41,147,-43]],[LD,[-100,50,-95,48,-90,48,-84,46,-80,43,-83,42,-90,45]],
+[SEA,[-95,60,-92,57,-85,55,-79,52,-78,58,-80,62,-88,64]],[SEA,[28,41,41,41,41,45,34,46,30,45]],[SEA,[47,37,54,37,54,46,50,47,47,43]],[SEA,[48,30,56,27,56,25,51,24,50,27]]);
+function mkTex(){const W=2048,H=1024,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d');g.fillStyle='#1d5a8c';g.fillRect(0,0,W,H);
+const X=l=>(l+180)/360*W,Y=a=>(90-a)/180*H;
+LAND.forEach(([col,p])=>{g.fillStyle=col;g.beginPath();for(let i=0;i<p.length;i+=2)i?g.lineTo(X(p[i]),Y(p[i+1])):g.moveTo(X(p[i]),Y(p[i+1]));g.fill()});
+g.strokeStyle='rgba(255,255,255,.2)';g.lineWidth=1.5;
+for(let l=-180;l<=180;l+=30){g.beginPath();g.moveTo(X(l),0);g.lineTo(X(l),H);g.stroke()}
+for(let a=-60;a<=60;a+=30){g.beginPath();g.moveTo(0,Y(a));g.lineTo(W,Y(a));g.stroke()}
+const t=new T.CanvasTexture(c);t.anisotropy=8;return t}
+
+/* ---------- Szene 1: Tellurium ---------- */
+const gs=new T.Scene();gs.background=new T.Color(0x05070f);
+gs.add(new T.AmbientLight(0x8090b0,.3));
+const pl=new T.PointLight(0xfff0d0,1.4,0,0);pl.castShadow=true;pl.shadow.mapSize.set(1024,1024);pl.shadow.camera.near=2;pl.shadow.camera.far=30;pl.shadow.bias=-.004;pl.shadow.normalBias=.02;gs.add(pl);
+gs.add(new T.Mesh(new T.SphereGeometry(1.8,32,16),new T.MeshBasicMaterial({color:0xffd873})));
+{const p=[];for(let i=0;i<700;i++)p.push(new T.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(200));
+gs.add(new T.Points(new T.BufferGeometry().setFromPoints(p),new T.PointsMaterial({color:0xffffff,size:.8,sizeAttenuation:false})))}
+{const p=[];for(let i=0;i<=128;i++){const a=i/128*2*Math.PI;p.push(new T.Vector3(R*Math.cos(a),0,R*Math.sin(a)))}
+gs.add(new T.Line(new T.BufferGeometry().setFromPoints(p),new T.LineBasicMaterial({color:0x7a8ab8,transparent:true,opacity:.6})))}
+[[79,'20. März'],[172,'21. Juni'],[266,'23. Sept.'],[355,'21. Dez.']].forEach(([n,t])=>{const p=orbitPos(n);
+const m=new T.Mesh(new T.SphereGeometry(.12,12,8),new T.MeshBasicMaterial({color:0xe0b45a}));m.position.copy(p);gs.add(m);
+const l=label(t,1.1,'#e0b45a');l.position.copy(p).multiplyScalar(1.28);gs.add(l)});
+const earthTilt=new T.Group();gs.add(earthTilt);
+earthTilt.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),new T.Vector3(Math.sin(EPS),Math.cos(EPS),0));
+const earth=new T.Mesh(new T.SphereGeometry(1,64,48),new T.MeshStandardMaterial({map:mkTex(),roughness:.9}));earthTilt.add(earth);earth.castShadow=true;earth.receiveShadow=true;
+const rod=new T.Mesh(new T.CylinderGeometry(.015,.015,3,8),new T.MeshBasicMaterial({color:0xdddddd}));earthTilt.add(rod);
+function ring(lat,col,w){const m=new T.Mesh(new T.TorusGeometry(Math.cos(lat*D)*1.004,w,8,160),new T.MeshBasicMaterial({color:col}));m.rotation.x=Math.PI/2;m.position.y=Math.sin(lat*D)*1.004;earth.add(m)}
+ring(0,0xff5a4d,.014);[23.44,-23.44].forEach(l=>ring(l,0xffb23f,.01));[66.56,-66.56].forEach(l=>ring(l,0x5ad1ff,.01));
+const pin=new T.Mesh(new T.SphereGeometry(.035,12,8),new T.MeshBasicMaterial({color:0xff2d55}));pin.visible=false;earth.add(pin);
+const zen=new T.Mesh(new T.SphereGeometry(.045,12,8),new T.MeshBasicMaterial({color:0xffe14a}));gs.add(zen);
+/* Mond: Bahn 5,1° geneigt, Abstand stark verkleinert, Phase aus Neumond am 18.1.2026 */
+const MD=2.6,moonG=new T.Group();moonG.rotation.z=5.14*D;gs.add(moonG);
+{const p=[];for(let i=0;i<=96;i++){const a=i/96*2*Math.PI;p.push(new T.Vector3(MD*Math.cos(a),0,MD*Math.sin(a)))}
+moonG.add(new T.Line(new T.BufferGeometry().setFromPoints(p),new T.LineBasicMaterial({color:0xaab0bd,transparent:true,opacity:.6})))}
+function moonTex(){const c=document.createElement('canvas');c.width=256;c.height=128;const g=c.getContext('2d');g.fillStyle='#c9c9c9';g.fillRect(0,0,256,128);
+for(let i=0;i<45;i++){g.fillStyle='rgba(90,90,100,'+(.15+Math.random()*.25)+')';g.beginPath();g.arc(Math.random()*256,Math.random()*128,3+Math.random()*12,0,7);g.fill()}return new T.CanvasTexture(c)}
+const moon=new T.Mesh(new T.SphereGeometry(.27,32,24),new T.MeshStandardMaterial({map:moonTex(),roughness:1}));moonG.add(moon);moon.castShadow=true;moon.receiveShadow=true;
+const moonL=label('Mond',.5,'#d8dce6');moonG.add(moonL);
+function moonPh(n,utc){const d=(Date.UTC(YR,0,1)-Date.UTC(2000,0,1,12))/864e5+n-1+utc/24,r=x=>x*D,E=297.8502+12.19074912*d,Mm=134.9634+13.06499295*d,Ms=357.5291+.98560028*d;
+return r(E+6.289*Math.sin(r(Mm))+1.274*Math.sin(r(2*E-Mm))+.658*Math.sin(r(2*E))-2.1*Math.sin(r(Ms)))}
+function phaseName(f){return f<.03||f>.97?'Neumond':f<.22?'zunehmende Sichel':f<.28?'erstes Viertel':f<.47?'zunehmender Mond':f<.53?'Vollmond':f<.72?'abnehmender Mond':f<.78?'letztes Viertel':'abnehmende Sichel'}
+function updGlobe(){const p=orbitPos(N);earthTilt.position.copy(p);
+const s=p.clone().multiplyScalar(-1/R);zen.position.copy(p).addScaledVector(s,1.02);
+let ph=moonPh(N,hour);if(ecl)ph=ecl==1?Math.PI:0;const fr=((ph/(2*Math.PI))%1+1)%1,cp=Math.cos(ph),sp=Math.sin(ph);
+moonG.rotation.z=ecl?0:5.14*D;moonG.position.copy(p);moon.position.set(MD*(s.x*cp+s.z*sp),0,MD*(-s.x*sp+s.z*cp));moonL.position.set(moon.position.x,.6,moon.position.z);moon.rotation.y=-ph;
+const sl=s.applyQuaternion(earthTilt.quaternion.clone().invert());
+// Die Erdachse ist durch earthTilt bereits um 23,44° geneigt.
+    // Die Erde dreht sich um ihre eigene Achse: 15° pro Stunde.
+    // Bei 12 Uhr UTC zeigt der berechnete Sonnenmeridian zur Sonne;
+    // davor/danach wird die Erdrotation entsprechend zurück-/weitergedreht.
+    const subsolarLon=Math.atan2(-sl.z,sl.x);
+    earth.rotation.y=subsolarLon+(hour-12)*15*D;
+const d=decl(N)/D;$('info').innerHTML='Die Sonne steht senkrecht (Zenit) über <b>'+Math.abs(d).toFixed(1).replace('.',',')+'° '+(d>=0?'N':'S')+'</b>.'+(Math.abs(d)<.3?' Tag und Nacht sind überall fast gleich lang.':'')+'<br>Mond: '+phaseName(fr)+' ('+Math.round((1-cp)/2*100)+' % beleuchtet)'+(ecl?'<br><b>Simulation: '+(ecl==1?'Mondfinsternis – der Mond steht im Erdschatten':'Sonnenfinsternis – der Mond wirft seinen Schatten auf die Erde')+'</b>':'')}
+
+/* ---------- Szene 2: Ortsansicht ---------- */
+const gr=new T.Scene(),NC=new T.Color(0x0a1226),DC=new T.Color(0x8cc4ee);gr.background=new T.Color();
+const hemi=new T.HemisphereLight(0xbcd4ff,0x405030,.4);gr.add(hemi);
+const dl=new T.DirectionalLight(0xfff2d8,1.2);dl.castShadow=true;dl.shadow.mapSize.set(2048,2048);
+{const c=dl.shadow.camera;c.left=c.bottom=-14;c.right=c.top=14;c.near=1;c.far=90}gr.add(dl,dl.target);
+const ground=new T.Mesh(new T.CircleGeometry(80,64),new T.MeshStandardMaterial({color:0x6c8a50}));ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;gr.add(ground);
+{const g=new T.GridHelper(40,40,0x000000,0x000000);g.material.transparent=true;g.material.opacity=.14;g.position.y=.01;gr.add(g)}
+const fig=new T.Group();gr.add(fig);
+const MR=new T.MeshStandardMaterial({color:0xd6563c}),MS=new T.MeshStandardMaterial({color:0xf0c8a0}),MB=new T.MeshStandardMaterial({color:0x35507a});
+function part(g,m,x,y){const o=new T.Mesh(g,m);o.position.set(x,y,0);o.castShadow=true;fig.add(o)}
+part(new T.CylinderGeometry(.09,.08,.85,12),MB,-.1,.43);part(new T.CylinderGeometry(.09,.08,.85,12),MB,.1,.43);
+part(new T.CylinderGeometry(.2,.17,.62,16),MR,0,1.16);part(new T.SphereGeometry(.13,16,12),MS,0,1.62);
+part(new T.CylinderGeometry(.045,.04,.6,8),MR,-.26,1.1);part(new T.CylinderGeometry(.045,.04,.6,8),MR,.26,1.1);
+const sunBall=new T.Mesh(new T.SphereGeometry(1.6,24,12),new T.MeshBasicMaterial({color:0xffd873}));gr.add(sunBall);
+const pathG=new T.Group();gr.add(pathG);
+/* Mond am Himmel (Richtung aus der Tellurium-Geometrie) */
+const moonMat=new T.ShaderMaterial({uniforms:{sd:{value:new T.Vector3(0,1,0)},red:{value:0}},vertexShader:'varying vec3 n;void main(){n=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'uniform vec3 sd;uniform float red;varying vec3 n;void main(){float l=max(dot(normalize(n),sd),0.);vec3 c=mix(vec3(.04,.045,.06),vec3(.93,.92,.85),smoothstep(0.,.25,l));c=mix(c,vec3(.5,.1,.05),red);gl_FragColor=vec4(c,1.);}'});
+const moonBall=new T.Mesh(new T.SphereGeometry(1.7,32,16),moonMat);gr.add(moonBall);
+function moonLocal(lat,lon,n,sh){const utc=sh-lon/15,p=orbitPos(n),s=p.clone().multiplyScalar(-1/R),q=earthTilt.quaternion.clone().invert(),sl=s.clone().applyQuaternion(q),psi=Math.atan2(-sl.z,sl.x)-(12-utc)*15*D;
+let ph=moonPh(n,utc);if(ecl)ph=ecl==1?Math.PI:0;
+const c=Math.cos(ph),sn=Math.sin(ph),i=ecl?0:5.14*D,mx=s.x*c+s.z*sn,mz=-s.x*sn+s.z*c,m=new T.Vector3(mx*Math.cos(i),mx*Math.sin(i),mz).applyQuaternion(q),cp=Math.cos(-psi),sp=Math.sin(-psi),
+v=new T.Vector3(m.x*cp+m.z*sp,m.y,-m.x*sp+m.z*cp),f=lat*D,l=lon*D,up=new T.Vector3(Math.cos(f)*Math.cos(l),Math.sin(f),-Math.cos(f)*Math.sin(l)),ea=new T.Vector3(-Math.sin(l),0,-Math.cos(l)),no=new T.Vector3(-Math.sin(f)*Math.cos(l),Math.cos(f),Math.sin(f)*Math.sin(l));
+return{v:new T.Vector3(v.dot(ea),v.dot(up),-v.dot(no)),fr:((ph/(2*Math.PI))%1+1)%1}}
+/* Land/Meer-Erkennung und Umgebungstyp */
+function inPoly(p,x,y){let c=false;for(let i=0,j=p.length-2;i<p.length;j=i,i+=2)if((p[i+1]>y)!=(p[j+1]>y)&&x<(p[j]-p[i])*(y-p[i+1])/(p[j+1]-p[i+1])+p[i])c=!c;return c}
+function isLand(lat,lon){let l=false;LAND.forEach(([c,p])=>{if(inPoly(p,lon,lat))l=c!=SEA});return l}
+const MT=[[43,48,5,16],[26,36,70,100],[35,62,-125,-105],[-50,8,-80,-66]],DS=[[15,32,-15,55],[-30,-20,120,142]];
+function envOf(lat,lon,land){const a=Math.abs(lat),inb=b=>lat>=b[0]&&lat<=b[1]&&lon>=b[2]&&lon<=b[3];if(!land)return a>=66.56?'ice':'sea';if(a>=66.56)return'polar';if(MT.some(inb))return'mtn';if(DS.some(inb))return'desert';return'zone'}
+/* Ortstypische Landschaft */
+const scn=new T.Group();gr.add(scn);
+const mat=c=>new T.MeshStandardMaterial({color:c,roughness:.9});
+function mk(g,m,x,y,z,p){const o=new T.Mesh(g,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;(p||scn).add(o);return o}
+function house(x,z,w,d,h,wall,roof,rh,ry){const g=new T.Group();g.position.set(x,0,z);g.rotation.y=ry||0;scn.add(g);
+mk(new T.BoxGeometry(w,h,d),mat(wall),0,h/2,0,g);
+if(rh>0){const s=new T.Shape();s.moveTo(-w/2-.4,0);s.lineTo(w/2+.4,0);s.lineTo(0,rh);const eg=new T.ExtrudeGeometry(s,{depth:d+.8,bevelEnabled:false});eg.translate(0,h,-d/2-.4);mk(eg,mat(roof),0,0,0,g);mk(new T.BoxGeometry(.5,1.4,.5),mat(0x8a5a44),w/4,h+rh*.55,-d/4,g)}
+else mk(new T.BoxGeometry(w+.3,.3,d+.3),mat(0xeeeeee),0,h+.15,0,g);
+mk(new T.BoxGeometry(.9,1.9,.1),mat(0x4a3220),0,.95,d/2+.02,g);
+[-w/3,w/3].forEach(wx=>mk(new T.BoxGeometry(.9,.9,.1),mat(0x9cc7e6),wx,h*.6,d/2+.02,g))}
+function tree(kind,x,z){const g=new T.Group();g.position.set(x,0,z);scn.add(g);
+if(kind=='palm'){mk(new T.CylinderGeometry(.2,.3,6,8),mat(0x8b6b45),0,3,0,g);for(let i=0;i<8;i++){const f=new T.Group();f.position.y=6;f.rotation.y=i*.785;g.add(f);mk(new T.BoxGeometry(3,.06,.7),mat(0x2f8f3a),1.5,0,0,f).rotation.z=-.4}}
+else if(kind=='acacia'){mk(new T.CylinderGeometry(.15,.25,3.5,8),mat(0x7a5a3a),0,1.75,0,g);mk(new T.SphereGeometry(2.8,16,10),mat(0x8a9a3a),0,4,0,g).scale.y=.3}
+else if(kind=='oak'){mk(new T.CylinderGeometry(.25,.35,3.2,10),mat(0x6a4a2a),0,1.6,0,g);mk(new T.SphereGeometry(2.3,16,12),mat(0x3f8a3a),0,4.7,0,g);mk(new T.SphereGeometry(1.5,12,10),mat(0x4a9a44),1.3,3.9,.6,g)}
+else{mk(new T.CylinderGeometry(.2,.3,1.4,8),mat(0x5a3a22),0,.7,0,g);[[2,3,2.4],[1.5,2.6,4.1],[1,2.2,5.6]].forEach(([r,h,y])=>mk(new T.ConeGeometry(r,h,12),mat(0x1f5a3a),0,y,0,g))}}
+function buildScenery(lat,lon){while(scn.children.length)scn.remove(scn.children[0]);
+const a=Math.abs(lat),gm=ground.material,land=isLand(lat,lon),z=envOf(lat,lon,land);fig.position.y=0;gm.roughness=.9;
+if(z=='sea'){gm.color.set(0x1f6aa5);gm.roughness=.35;fig.position.y=.3;mk(new T.BoxGeometry(5,.3,5),mat(0x8a6a44),0,.15,0);mk(new T.CylinderGeometry(.08,.08,7,8),mat(0x6a4a2a),-1.8,3.5,-1.5);const sl=new T.Shape();sl.moveTo(0,0);sl.lineTo(3.2,0);sl.lineTo(0,6);mk(new T.ExtrudeGeometry(sl,{depth:.05,bevelEnabled:false}),mat(0xf4f0e6),-1.8,.8,-1.5);[-12,10,18].forEach((x,i)=>mk(new T.SphereGeometry(.4,10,8),mat(0xe0482a),x,.1,-8-i*6))}
+else if(z=='ice'){gm.color.set(0x2a6a9a);fig.position.y=.3;mk(new T.CylinderGeometry(7,7.4,.3,24),mat(0xf6fbff),0,.15,0);mk(new T.SphereGeometry(2.4,24,12,0,Math.PI*2,0,Math.PI/2),mat(0xf6fbff),5,.3,-2);[[-14,-6],[12,8]].forEach(([x,q])=>mk(new T.CylinderGeometry(3,3.3,.4,16),mat(0xeef6fb),x,.2,q))}
+else if(z=='mtn'){gm.color.set(0x7a9a60);tree('spruce',-6,3);tree('spruce',-9,-4);house(8,-6,5,4,2.6,0x8a5a3a,0x6a3a2a,2.4,-.2);
+for(let i=0;i<9;i++){const an=i*.7+.3,r=55+(i%3)*6,h=14+(i*7%9),m=mk(new T.ConeGeometry(11,h,6),mat(0x7d7f88),Math.sin(an)*r,h/2,-Math.cos(an)*r);m.castShadow=false;mk(new T.ConeGeometry(3.5,h*.32,6),mat(0xffffff),m.position.x,h*.84,m.position.z).castShadow=false}}
+else if(z=='desert'){gm.color.set(0xdcc080);for(let i=0;i<6;i++){const d=mk(new T.SphereGeometry(8,16,10),mat(0xd2b070),Math.sin(i*1.1)*(30+i*5),0,-Math.cos(i*1.1)*(30+i*4));d.scale.y=.25;d.castShadow=false}
+[[-5,3],[-8,-5]].forEach(([x,q])=>{const g=new T.Group();g.position.set(x,0,q);scn.add(g);mk(new T.CylinderGeometry(.3,.3,3,8),mat(0x3f7a3a),0,1.5,0,g);mk(new T.CylinderGeometry(.2,.2,1.2,8),mat(0x3f7a3a),.7,2,0,g);mk(new T.CylinderGeometry(.2,.2,1,8),mat(0x3f7a3a),-.6,1.6,0,g)});house(8,-5,6,5,3,0xe6d2a8,0,0,-.3)}
+else if(a<12){gm.color.set(0x4f9a4a);tree('palm',-6,3);tree('palm',-9,-4);mk(new T.CylinderGeometry(2,2,2.2,16),mat(0xd9b98a),7,1.1,-5);mk(new T.ConeGeometry(2.9,2.2,16),mat(0xb89a4a),7,3.3,-5);mk(new T.BoxGeometry(.9,1.6,.1),mat(0x4a3220),7,.8,-2.97)}
+else if(a<30){gm.color.set(0xc2ad78);tree('acacia',-7,2);house(8,-5,6,5,3,0xf4efe4,0,0,-.3)}
+else if(a<55){gm.color.set(0x6c8a50);tree('oak',-6,3);tree('oak',-10,-3);house(8,-6,6,5,3,0xe8dcc4,0x9a4a3a,2.2,-.25)}
+else if(a<66.56){gm.color.set(0x587a52);tree('spruce',-6,3);tree('spruce',-9,-4);tree('spruce',-4,-8);house(8,-6,5,4,2.6,0x8a5a3a,0x3a3a40,2.6,-.2)}
+else{gm.color.set(0xeef3f7);mk(new T.SphereGeometry(2.6,24,12,0,Math.PI*2,0,Math.PI/2),mat(0xf6fbff),8,0,-5);mk(new T.BoxGeometry(1.4,1.4,1.8),mat(0xf6fbff),8,.7,-2.9);mk(new T.BoxGeometry(.9,1,.1),mat(0x3a4a5a),8,.55,-1.98)}}
+[['N',0,-14],['S',0,14],['O',14,0],['W',-14,0]].forEach(([t,x,z])=>{const l=label(t,1.6,'#ffffff');l.position.set(x,1,z);gr.add(l)});
+function sunVec(lat,d,h){const H=(h-12)*15*D,p=lat*D,cd=Math.cos(d);
+return new T.Vector3(-cd*Math.sin(H),Math.sin(p)*Math.sin(d)+Math.cos(p)*cd*Math.cos(H),-(Math.sin(d)*Math.cos(p)-cd*Math.sin(p)*Math.cos(H)))}
+function buildPath(){while(pathG.children.length){const o=pathG.children[0];pathG.remove(o);if(o.geometry)o.geometry.dispose()}
+const d=decl(N),pts=[];
+for(let h=0;h<=24;h+=.1){const v=sunVec(place.lat,d,h);if(v.y>=0)pts.push(v.multiplyScalar(40))}
+if(pts.length>1)pathG.add(new T.Line(new T.BufferGeometry().setFromPoints(pts),new T.LineBasicMaterial({color:0xffc94a})));
+const mp=[];for(let h=0;h<=24;h+=.25){const v=moonLocal(place.lat,place.lon,N,h).v;if(v.y>=0)mp.push(v.multiplyScalar(38))}
+if(mp.length>1)pathG.add(new T.Line(new T.BufferGeometry().setFromPoints(mp),new T.LineBasicMaterial({color:0x9fb4d8})));
+for(let h=0;h<24;h++){const v=sunVec(place.lat,d,h).multiplyScalar(40);if(v.y<0)continue;
+const m=new T.Mesh(new T.SphereGeometry(.4,8,6),new T.MeshBasicMaterial({color:0xffc94a}));m.position.copy(v);pathG.add(m);
+if(h%3==0){const l=label(h+':00',2,'#ffe9a8');l.position.copy(v);l.position.y+=2.6;pathG.add(l)}}}
+const f1=(x,n=1)=>x.toFixed(n).replace('.',',');
+function updGround(){const d=decl(N),sv=sunVec(place.lat,d,hour),p=sv.clone().multiplyScalar(40);
+dl.position.copy(p);sunBall.position.copy(p);sunBall.visible=sv.y>-.05;
+const mo=moonLocal(place.lat,place.lon,N,hour),mq=mo.v;moonBall.position.copy(mq).multiplyScalar(38);moonBall.visible=mq.y>-.05;moonMat.uniforms.sd.value.copy(sv);moonMat.uniforms.red.value=ecl==1?1:0;
+const sep=Math.acos(Math.max(-1,Math.min(1,sv.dot(mq)))),cov=mq.y>-.05?Math.max(0,Math.min(1,(.0847-sep)/.08)):0;
+const k=Math.max(0,Math.min(1,(sv.y+.1)*5))*(1-cov*.85);gr.background.copy(NC).lerp(DC,k);
+dl.intensity=Math.max(0,Math.min(1,sv.y*8))*1.2*(1-cov*.97);hemi.intensity=.15+.4*k;
+const e=Math.asin(sv.y)/D,az=(Math.atan2(sv.x,-sv.z)/D+360)%360,c=-Math.tan(place.lat*D)*Math.tan(d),L=c>=1?0:c<=-1?24:2*Math.acos(c)/(15*D);
+const lat=Math.abs(place.lat),lon=Math.abs(place.lon);
+$('info').innerHTML='<b>'+f1(lat)+'° '+(place.lat>=0?'N':'S')+', '+f1(lon)+'° '+(place.lon>=0?'O':'W')+'</b> · Tageslänge '+(L==24?'24 h (Polartag)':L==0?'0 h (Polarnacht)':Math.floor(L)+' h '+Math.round((L%1)*60)+' min')+'<br>'+
+(e>0?'Sonnenhöhe '+f1(e,0)+'° · Richtung '+f1(az,0)+'° · Schatten '+(e>2?f1(1.75/Math.tan(e*D))+' m lang':'sehr lang'):'Die Sonne ist unter dem Horizont.')+'<br>Mond: '+phaseName(mo.fr)+(mq.y>0?', Höhe '+f1(Math.asin(mq.y)/D,0)+'°':', unter dem Horizont')+(ecl?' · Simulation: '+(ecl==1?'Mondfinsternis':'Sonnenfinsternis'):'')}
+
+/* ---------- Kamera & Eingabe ---------- */
+const V={fp:{az:0,el:.5,fov:80},globe:{az:.3,el:.5,dist:22,dd:22,tg:new T.Vector3()},ground:{az:.6,el:.35,dist:8,dd:8,tg:new T.Vector3(0,1,0)}};
+function camSet(c){let{az,el,dist,tg}=c,u=0;if(c===V.ground&&el<.03){u=.03-el;el=.03}cam.position.set(tg.x+dist*Math.cos(el)*Math.sin(az),tg.y+dist*Math.sin(el),tg.z+dist*Math.cos(el)*Math.cos(az));if(u)cam.lookAt(cam.position.x-Math.sin(az)*Math.cos(u),cam.position.y+Math.sin(u),cam.position.z-Math.cos(az)*Math.cos(u));else cam.lookAt(tg)}
+let drag=null,moved=0,fp=false;
+cv.addEventListener('pointerdown',e=>{if(zl)setZl(false);drag={x:e.clientX,y:e.clientY};moved=0;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;moved+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY;
+if(mode=='ground'&&fp){const f=V.fp;f.az+=dx*.006;f.el=Math.max(-.15,Math.min(1.55,f.el+dy*.006));return}
+const c=V[mode];c.az-=dx*.006;c.el=Math.max(mode=='ground'?-1.3:-1.5,Math.min(1.5,c.el+dy*.006))});
+cv.addEventListener('pointerup',e=>{drag=null;if(moved<5&&mode=='globe'&&!anim)pick(e)});
+cv.addEventListener('wheel',e=>{e.preventDefault();if(mode=='ground'&&fp){V.fp.fov=Math.max(30,Math.min(110,V.fp.fov*(1+e.deltaY*.001)));return}const c=V[mode];c.dd=Math.max(mode=='ground'?2:2.5,Math.min(mode=='ground'?35:45,c.dd*(1+e.deltaY*.001)))},{passive:false});
+const ray=new T.Raycaster(),mv=new T.Vector2();
+function pick(e){const r=cv.getBoundingClientRect();mv.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);
+ray.setFromCamera(mv,cam);const h=ray.intersectObject(earth)[0];if(!h)return;
+const l=earth.worldToLocal(h.point.clone()).normalize();
+startZoom(Math.asin(l.y)/D,Math.atan2(-l.z,l.x)/D,h.point)}
+function startZoom(lat,lon,pt){setPlay(false);place={lat,lon};
+pin.position.set(Math.cos(lat*D)*Math.cos(lon*D),Math.sin(lat*D),-Math.cos(lat*D)*Math.sin(lon*D));pin.visible=true;
+const E=earthTilt.position.clone(),n=pt.clone().sub(E).normalize();
+anim={t:0,p0:cam.position.clone(),t0:V.globe.tg.clone(),p1:E.clone().addScaledVector(n,1.3),t1:E}}
+function enterGround(){mode='ground';anim=null;const c=V.ground;c.az=.6;c.el=.35;c.dist=c.dd=8;
+fp=false;V.fp.az=place.lat>=0?0:Math.PI;V.fp.el=.5;V.fp.fov=80;$('view').hidden=false;$('view').textContent='👁 Blick der Figur';buildScenery(place.lat,place.lon);
+hour=((hour+place.lon/15)%24+24)%24;$('d').value=Math.round(N);N=Math.round(N);
+$('h').value=hour;$('hn').textContent='Sonnenzeit (Ortszeit)';$('back').hidden=false;$('focus').hidden=true;$('zen').hidden=true;
+$('leg').hidden=true;document.querySelectorAll('.q').forEach(b=>b.hidden=false);
+$('hint').textContent='Ziehen: Ansicht drehen · Scrollen: zoomen · Mit „Blick der Figur“ schaust du in den Himmel und siehst die ganze Sonnenbahn (gelb)';
+$('play').textContent='▶ Tag abspielen';buildPath();refresh(false)}
+$('back').onclick=()=>{setPlay(false);hour=((hour-place.lon/15)%24+24)%24;$('h').value=hour;mode='globe';
+const w=new T.Vector3();pin.getWorldPosition(w);const n=w.sub(earthTilt.position).normalize(),c=V.globe;
+c.az=Math.atan2(n.x,n.z);c.el=Math.asin(n.y);c.tg.copy(earthTilt.position);c.dist=1.4;c.dd=5;focus=true;
+$('hn').textContent='Uhrzeit (UTC)';$('back').hidden=true;$('view').hidden=true;fp=false;$('focus').hidden=false;$('zen').hidden=false;$('focus').textContent='Gesamtes System zeigen';$('leg').hidden=false;
+$('play').textContent='▶ Jahr abspielen';$('hint').textContent='Ziehen: drehen · Scrollen: zoomen · Auf die Erde klicken: Ort wählen und hineinzoomen';refresh()};
+$('focus').onclick=()=>{focus=!focus;V.globe.dd=focus?5:22;$('focus').textContent=focus?'Gesamtes System zeigen':'Auf Erde zoomen'};
+function setZl(v){zl=v;$('zen').textContent=v?'Zenit-Fokus aus':'Zenit zentrieren';if(v){focus=true;V.globe.dd=4.5;$('focus').textContent='Gesamtes System zeigen'}}
+$('zen').onclick=()=>setZl(!zl);
+$('yr').oninput=()=>{const y=Math.round(+$('yr').value);if(!(y>=1900&&y<=2100))return;YR=y;$('d').max=y%4==0&&(y%100!=0||y%400==0)?366:365;if(mode=='ground')buildPath();refresh(true)};
+$('ecl').onclick=()=>{ecl=(ecl+1)%3;$('ecl').textContent='Finsternis: '+['aus','Mondfinsternis','Sonnenfinsternis'][ecl];if(mode=='ground')buildPath();refresh(false)};
+function setPlay(v){playing=v;$('play').textContent=(v?'❚❚ Pause':mode=='globe'?'▶ Jahr abspielen':'▶ Tag abspielen')}
+$('play').onclick=()=>{setPlay(!playing);if(playing){spinPlaying=false;$('spin').textContent='▶ Erdrotation'}};
+$('spin').onclick=()=>{
+  spinPlaying=!spinPlaying;
+  if(spinPlaying){setPlay(false);$('spin').textContent='❚❚ Erdrotation pausieren'}
+  else $('spin').textContent='▶ Erdrotation';
+};
+$('view').onclick=()=>{fp=!fp;$('view').textContent=fp?'Aussenansicht':'👁 Blick der Figur';$('hint').textContent=fp?'Ziehen: umschauen, auch nach oben · Scrollen: Bildwinkel ändern · Gelbe Linie: Weg der Sonne':'Ziehen: Ansicht drehen · Scrollen: zoomen · Mit „Blick der Figur“ schaust du in den Himmel und siehst die ganze Sonnenbahn (gelb)'};
+$('d').oninput=e=>{N=+e.target.value;refresh(true)};
+$('h').oninput=e=>{hour=+e.target.value;refresh(false)};
+document.querySelectorAll('.q').forEach(b=>b.onclick=()=>{N=+b.dataset.n+(YR%4==0&&(YR%100!=0||YR%400==0)?1:0);$('d').value=N;refresh(true)});
+function refresh(full){$('dl').textContent=new Date(YR,0,Math.round(N)).toLocaleDateString('de-CH',{day:'numeric',month:'long',year:'numeric'});
+const h=Math.floor(hour),m=Math.floor((hour-h)*60);$('hl').textContent=String(h%24).padStart(2,'0')+':'+String(m).padStart(2,'0');
+if(mode=='globe')updGlobe();else{if(full)buildPath();updGround()}}
+function resize(){renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+$('hint').textContent='Ziehen: drehen · Scrollen: zoomen · Auf die Erde klicken: Ort wählen und hineinzoomen';
+refresh();
+let last=performance.now();
+(function loop(t){requestAnimationFrame(loop);const dt=Math.min(.05,(t-last)/1000);last=t;
+if(playing){if(mode=='globe'){N+=dt*30;if(N>365)N-=365;$('d').value=N;refresh()}else{hour=(hour+dt*1.5)%24;$('h').value=hour;refresh(false)}}
+  // Separater Tageslauf im Tellurium: eine Erdumdrehung in 60 Sekunden.
+  if(spinPlaying&&mode=='globe'){hour=(hour+dt*.4)%24;$('h').value=hour;refresh(false)}
+  if(spinPlaying&&mode=='ground'){hour=(hour+dt*.4)%24;$('h').value=hour;refresh(false)}
+if(mode=='globe'){const c=V.globe;
+if(anim){anim.t+=dt/1.1;const k=Math.min(1,anim.t),s=k*k*(3-2*k);cam.position.lerpVectors(anim.p0,anim.p1,s);cam.lookAt(new T.Vector3().lerpVectors(anim.t0,anim.t1,s));if(k>=1)enterGround()}
+else{if(zl){const sx=-earthTilt.position.x,sz=-earthTilt.position.z;let da=Math.atan2(sx,sz)-c.az;da=Math.atan2(Math.sin(da),Math.cos(da));c.az+=da*.15;c.el+=(0-c.el)*.15}
+c.tg.lerp((focus||c.dd<14)?earthTilt.position:new T.Vector3(),.12);c.dist+=(c.dd-c.dist)*.12;camSet(c)}
+if(cam.fov!=45){cam.fov=45;cam.updateProjectionMatrix()}renderer.render(gs,cam)}
+else{const c=V.ground,fv=fp?V.fp.fov:45+Math.max(0,-c.el)*30;if(Math.abs(cam.fov-fv)>.01){cam.fov+=(fv-cam.fov)*.25;cam.updateProjectionMatrix()}
+if(fp){const f=V.fp,ce=Math.cos(f.el);cam.position.set(0,1.62,0);cam.lookAt(Math.sin(f.az)*ce,1.62+Math.sin(f.el),Math.cos(f.az)*ce)}else{c.dist+=(c.dd-c.dist)*.12;camSet(c)}
+renderer.render(gr,cam)}})(last);
+</script></body></html>
